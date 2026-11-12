@@ -8,7 +8,7 @@ int main(int argc, const char **argv)
     if (argc > 1)
         name = argv[1];
     else 
-        name = "Unknown";
+        name = "Anonymous";
 
     myprintf("Hello, %s!\n", name);
     myprintf("dec: %d %d %d %d %d\n", 42, 0, 10, -1, INT_MIN);
