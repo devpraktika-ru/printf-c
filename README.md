@@ -53,3 +53,259 @@
        return 0;
    }
    ```
+
+## Шаг 2
+
+1. Создаём файл **myprintf.c**:
+   ```c
+   #include "myprintf.h"
+   #include <stdarg.h>
+   #include <stdio.h>
+   
+   int myprintf(const char *format, ...)
+   {
+       va_list ap;
+       va_start(ap, format);
+       int count = 0;
+   
+       while (*format) {
+           if (*format != '%') {
+               count += print_char(*format++);
+               continue;
+           }
+   
+           format++;
+           if (*format == '\0')
+               break;
+   
+           switch (*format++) {
+               case 'd':
+                   count += print_signed(va_arg(ap,    int));
+                   break;
+               case 'o':
+                   count += print_unsigned(va_arg(ap,    unsigned), 8);
+                   break;
+               case 'x':
+                   count += print_unsigned(va_arg(ap,    unsigned), 16);
+                   break;
+               case 'c':
+                   count += print_char(va_arg(ap,    int));
+                   break;
+               case 's':
+                   count += print_string(va_arg(ap,    const char *));
+                   break;
+               case '%':
+                   count += print_char('%');
+                   break;
+               default:
+                   // unknown specifier
+                   break;
+           }
+       }
+   
+       va_end(ap);
+       return count;
+   }
+   ```
+1. Перед функцией `myprintf()` вставляем функции печати.
+   Ключевое слово `static` скрывает их в текущем модуле.
+   Функция `print_unsigned()` выполняется рекурсивно, за счёт чего печатает цифры числа в прямом порядке, не смотря на то, что вычисляются они в обратном.
+   ```c
+   static int print_char(int c)
+   {
+       putchar(c);
+       return 1;
+   }
+   
+   static int print_string(const char *s)
+   {
+       int count = 0;
+       if (s == NULL)
+           s = "(null)";
+       
+       while (*s)
+           count += print_char(*s++);
+   
+       return count;
+   }
+   
+   static int print_unsigned(unsigned value, unsigned    base)
+   {
+       int count = 0;
+   
+       if (value >= base)
+           count = print_unsigned(value / base, base);
+       
+       return count + print_char("0123456789abcdef"   [value % base]);
+   }
+   
+   static int print_signed(int value)
+   {
+       if (value < 0)
+           return print_char('-') + print_unsigned(0u    - (unsigned)value, 10);
+   
+       return print_unsigned(value, 10);
+   }
+   ```
+
+# Шаг 3
+
+1. Добавляем буфер.
+   Для начала создаём структуру для хранения переменных печати:
+   ```c
+   #define BUFFER_SIZE 256
+   struct out {
+       int count;
+       int failed;
+       size_t len;
+       char buffer[BUFFER_SIZE];
+   };
+   ```
+1. «Сброс» буфера (печать всего, что готово к печати):
+   ```c
+   static void flush(struct out *o)
+   {
+       if (!o->failed && o->len > 0) {
+           if (fwrite(o->buffer, sizeof(char), o->len, stdout) < o->len)
+               o->failed = 1;
+       }
+   
+       o->len = 0;
+   }
+   ```
+1. Переписываем `myprintf()`:
+   ```c
+   int myprintf(const char *format, ...)
+   {
+       struct out o = { 0 };
+       va_list ap;
+       va_start(ap, format);
+   
+       while (*format) {
+           if (*format != '%') {
+               print_char(&o, *format++);
+               continue;
+           }
+   
+           format++;
+           if (*format == '\0')
+               break;
+   
+           switch (*format++) {
+               case 'd':
+                   print_signed(&o, va_arg(ap, int));
+                   break;
+               case 'o':
+                   print_oct(&o, va_arg(ap, unsigned));
+                   break;
+               case 'x':
+                   print_hex(&o, va_arg(ap, unsigned));
+                   break;
+               case 'c':
+                   print_char(&o, va_arg(ap, int));
+                   break;
+               case 's':
+                   print_string(&o, va_arg(ap, const char *));
+                   break;
+               case '%':
+                   print_char(&o, '%');
+                   break;
+               default:
+                   // unknown specifier
+                   break;
+           }
+       }
+   
+       va_end(ap);
+       flush(&o);
+       return o.failed ? -1 : o.count;
+   }
+   ```
+1. Переписываем функции `print_char()` и `print_string()`:
+   ```c
+   static void print_char(struct out *o, char c)
+   {
+       if (o->len == BUFFER_SIZE)
+           flush(o);
+   
+       o->buffer[o->len++] = c;
+       o->count++;
+   }
+   
+   static void print_string(struct out *o, const char *s)
+   {
+       if (s == NULL)
+           s = "(null)";
+       
+       while (*s) {
+           print_char(o, *s++);
+       }
+   }
+   ```
+1. Пишем `print_digits()`:
+   ```c
+   static const char digits[] = "0123456789abcdef";
+   
+   /* Пишет в буфер value в системе base, зная заранее, что в нём ровно len цифр. */
+   static void print_digits(struct out *o, unsigned value, unsigned base, size_t len)
+   {
+       if (o->len + len > BUFFER_SIZE)
+           flush(o);
+   
+       char *current = o->buffer + o->len + len - 1;
+   
+       do {
+           *current-- = digits[value % base];
+           value /= base;
+       } while (value > 0);
+   
+       o->len += len;
+       o->count += (int)len;
+   }
+   ```
+1. Вычисляем длину десятичной записи.
+   Функцию `bit_width()` при наличии флагов `-std=c11 -O2` компилятор превращает в машинную инструкцию `BSR`, либо в `LZCNT`, если процессор поддерживает набор инструкций ABM/BMI1, либо в `CLZ`, если речь идёт об ARM64.
+   ```c
+   static const unsigned pow10[] = {
+       0u, 10u, 100u, 1000u, 10000u, 100000u,
+       1000000u, 10000000u, 100000000u, 1000000000u
+   };
+   
+   static unsigned bit_width(unsigned v)
+   {
+       unsigned n = 1;
+       while (v >>= 1)
+           n++;
+       return n;
+   }
+   
+   static void print_dec(struct out *o, unsigned value)
+   {
+       size_t len = bit_width(value) * 1233 / 4096;
+       len += (value >= pow10[len]);
+       print_digits(o, value, 10, len);
+   }
+   ```
+1. Пишем `print_oct()`, `print_hex()` и `print_signed()`:
+   ```c
+   static void print_oct(struct out *o, unsigned value)
+   {
+       print_digits(o, value, 8, (bit_width(value) + 2) / 3);
+   }
+   
+   static void print_hex(struct out *o, unsigned value)
+   {
+       print_digits(o, value, 16, (bit_width(value) + 3) / 4);
+   }
+   
+   static void print_signed(struct out *o, int value)
+   {
+       if (value < 0) {
+           print_char(o, '-');
+           print_dec(o, 0u - (unsigned)value);
+           return;
+       }
+   
+       print_dec(o, (unsigned)value);
+   }
+   ```

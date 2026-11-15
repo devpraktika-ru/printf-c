@@ -41,6 +41,23 @@ static void print_string(struct out *o, const char *s)
 
 static const char digits[] = "0123456789abcdef";
 
+/* Записывает value в системе base, зная заранее, что в нём ровно len цифр. */
+static void print_digits(struct out *o, unsigned value, unsigned base, size_t len)
+{
+    if (o->len + len > BUFFER_SIZE)
+        flush(o);
+
+    char *current = o->buffer + o->len + len - 1;
+
+    do {
+        *current-- = digits[value % base];
+        value /= base;
+    } while (value > 0);
+
+    o->len += len;
+    o->count += (int)len;
+}
+
 static const unsigned pow10[] = {
     0u, 10u, 100u, 1000u, 10000u, 100000u,
     1000000u, 10000000u, 100000000u, 1000000000u
@@ -52,23 +69,6 @@ static unsigned bit_width(unsigned v)
     while (v >>= 1)
         n++;
     return n;
-}
-
-/* Записывает value в системе base, зная заранее, что в нём ровно chars цифр. */
-static void print_digits(struct out *o, unsigned value, unsigned base, size_t chars)
-{
-    if (o->len + chars > BUFFER_SIZE)
-        flush(o);
-
-    char *current = o->buffer + o->len + chars - 1;
-
-    do {
-        *current-- = digits[value % base];
-        value /= base;
-    } while (value > 0);
-
-    o->len += chars;
-    o->count += (int)chars;
 }
 
 static void print_dec(struct out *o, unsigned value)
