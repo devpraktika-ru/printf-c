@@ -65,8 +65,8 @@
    int myprintf(const char *format, ...)
    {
        va_list ap;
-       va_start(ap, format);
        int count = 0;
+       va_start(ap, format);
    
        while (*format) {
            if (*format != '%') {
