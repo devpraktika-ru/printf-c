@@ -1,5 +1,8 @@
 # Пишем функцию printf
 
+* [README в формате PDF](https://github.com/user-attachments/files/34880040/printf_c.pdf)
+* [Слайды](https://github.com/user-attachments/files/34880052/printf_c.pdf)
+
 ## Шаг 1
 
 1. Создаём каталог **printf** и переходим в него:
