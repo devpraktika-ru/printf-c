@@ -1,20 +1,30 @@
 #include "myprintf.h"
+#include <setjmp.h>
 #include <stdarg.h>
-#include <stdio.h>
+#include <stddef.h>
+#include <errno.h>
+#include <unistd.h>
 
-#define BUFFER_SIZE 256
+#define BUFFER_SIZE 4096
 struct out {
     int count;
-    int failed;
     size_t len;
+    jmp_buf env;
     char buffer[BUFFER_SIZE];
 };
 
 static void flush(struct out *o)
 {
-    if (!o->failed && o->len > 0) {
-        if (fwrite(o->buffer, sizeof(char), o->len, stdout) < o->len)
-            o->failed = 1;
+    size_t written = 0;
+
+    while (written < o->len) {
+        ssize_t n = write(STDOUT_FILENO, o->buffer + written, o->len - written);
+        if (n < 0) {
+            if (errno == EINTR)
+                continue;
+            longjmp(o->env, 1);
+        }
+        written += (size_t)n;
     }
 
     o->len = 0;
@@ -41,7 +51,6 @@ static void print_string(struct out *o, const char *s)
 
 static const char digits[] = "0123456789abcdef";
 
-/* Записывает value в системе base, зная заранее, что в нём ровно len цифр. */
 static void print_digits(struct out *o, unsigned value, unsigned base, size_t len)
 {
     if (o->len + len > BUFFER_SIZE)
@@ -100,11 +109,15 @@ static void print_signed(struct out *o, int value)
 }
 
 
-int myprintf(const char *format, ...)
+int myprintf(const char * volatile format, ...)
 {
     struct out o = { 0 };
     va_list ap;
     va_start(ap, format);
+    if (setjmp(o.env) != 0) {
+        va_end(ap);
+        return -1;
+    }
 
     while (*format) {
         if (*format != '%') {
@@ -143,5 +156,5 @@ int myprintf(const char *format, ...)
 
     va_end(ap);
     flush(&o);
-    return o.failed ? -1 : o.count;
+    return o.count;
 }

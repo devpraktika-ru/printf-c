@@ -154,35 +154,63 @@
 # Шаг 3
 
 1. Добавляем буфер.
-   Для начала создаём структуру для хранения переменных печати:
+   Заголовок `<stdio.h>` больше не нужен, вместо него используем **errno.h**, **setjmp.h**, **stddef.h** и **unistd.h**:
    ```c
-   #define BUFFER_SIZE 256
+   #include "myprintf.h"
+   #include <errno.h>
+   #include <setjmp.h>
+   #include <stdarg.h>
+   #include <stddef.h>
+   #include <unistd.h>
+   ```
+   Для начала создаём структуру для хранения переменных печати.
+   Поле `env` хранит точку возврата для `longjmp()`, которым мы выйдем из функции при ошибке записи:
+   ```c
+   #define BUFFER_SIZE 4096
    struct out {
        int count;
-       int failed;
        size_t len;
+       jmp_buf env;
        char buffer[BUFFER_SIZE];
    };
    ```
-1. «Сброс» буфера (печать всего, что готово к печати):
+1. «Сброс» буфера (печать всего, что готово к печати).
+   Используем системный вызов `write()` из POSIX.
+   Он может записать только часть данных, поэтому вызываем его в цикле.
+   Если вызов прерван сигналом (`EINTR`), повторяем его.
+   При любой другой ошибке делаем `longjmp()` в `myprintf()`:
    ```c
    static void flush(struct out *o)
    {
-       if (!o->failed && o->len > 0) {
-           if (fwrite(o->buffer, sizeof(char), o->len, stdout) < o->len)
-               o->failed = 1;
+       size_t written = 0;
+   
+       while (written < o->len) {
+           ssize_t n = write(STDOUT_FILENO, o->buffer + written, o->len - written);
+           if (n < 0) {
+               if (errno == EINTR)
+                   continue;
+               longjmp(o->env, 1);
+           }
+           written += (size_t)n;
        }
    
        o->len = 0;
    }
    ```
-1. Переписываем `myprintf()`:
+1. Переписываем `myprintf()`.
+   Сразу после `va_start()` вызываем `setjmp()`.
+   Он возвращает 0 при обычном вызове и ненулевое значение, когда в `flush()` произошёл `longjmp()`.
+   В этом случае освобождаем `va_list` и возвращаем -1:
    ```c
    int myprintf(const char *format, ...)
    {
        struct out o = { 0 };
        va_list ap;
        va_start(ap, format);
+       if (setjmp(o.env) != 0) {
+           va_end(ap);
+           return -1;
+       }
    
        while (*format) {
            if (*format != '%') {
@@ -221,7 +249,7 @@
    
        va_end(ap);
        flush(&o);
-       return o.failed ? -1 : o.count;
+       return o.count;
    }
    ```
 1. Переписываем функции `print_char()` и `print_string()`:
@@ -249,7 +277,6 @@
    ```c
    static const char digits[] = "0123456789abcdef";
    
-   /* Пишет в буфер value в системе base, зная заранее, что в нём ровно len цифр. */
    static void print_digits(struct out *o, unsigned value, unsigned base, size_t len)
    {
        if (o->len + len > BUFFER_SIZE)
@@ -267,7 +294,7 @@
    }
    ```
 1. Вычисляем длину десятичной записи.
-   Функцию `bit_width()` при наличии флагов `-std=c11 -O2` компилятор превращает в машинную инструкцию `BSR`, либо в `LZCNT`, если процессор поддерживает набор инструкций ABM/BMI1, либо в `CLZ`, если речь идёт об ARM64.
+   Функцию `bit_width()` при наличии флагов `-std=c11 -O2` компилятор превращает в машинную инструкцию `BSR`, `LZCNT` (если процессор поддерживает набор инструкций ABM/BMI1) или `CLZ` (если речь идёт об ARM64).
    ```c
    static const unsigned pow10[] = {
        0u, 10u, 100u, 1000u, 10000u, 100000u,
@@ -312,3 +339,23 @@
        print_dec(o, (unsigned)value);
    }
    ```
+
+# Сборка под Windows
+
+Код шага 3 рассчитан на POSIX.
+Под WSL, Cygwin, MSYS2 и MinGW-w64 он собирается без изменений.
+У MSVC нет заголовка `<unistd.h>`, а функция `write()` называется `_write()` и объявлена в `<io.h>`.
+Чтобы собрать проект и там, заменяем в **myprintf.c** строку `#include <unistd.h>` на:
+```c
+#ifdef _WIN32
+  #include <io.h>
+  #define write _write
+  #define STDOUT_FILENO 1
+  typedef int ssize_t;
+#else
+  #include <unistd.h>
+#endif
+```
+
+Здесь `typedef int ssize_t` нужен, потому что в MSVC тип `ssize_t` не определён.
+Под MinGW-w64 этот блок тоже сработает, но не обязателен.
