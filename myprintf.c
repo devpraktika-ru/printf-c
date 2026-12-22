@@ -1,16 +1,16 @@
 #include "myprintf.h"
-#include <setjmp.h>
 #include <stdarg.h>
 #include <stddef.h>
-#include <errno.h>
 #include <unistd.h>
+#include <setjmp.h>
+#include <errno.h>
 
 #define BUFFER_SIZE 4096
 struct out {
-    int count;
-    size_t len;
-    jmp_buf env;
     char buffer[BUFFER_SIZE];
+    size_t len;
+    int count;
+    jmp_buf env;
 };
 
 static void flush(struct out *o)
@@ -82,9 +82,9 @@ static unsigned bit_width(unsigned v)
 
 static void print_dec(struct out *o, unsigned value)
 {
-    size_t chars = bit_width(value) * 1233 / 4096;
-    chars += (value >= pow10[chars]);
-    print_digits(o, value, 10, chars);
+    size_t len = bit_width(value) * 1233 / 4096;
+    len += (value >= pow10[len]);
+    print_digits(o, value, 10, len);
 }
 
 static void print_oct(struct out *o, unsigned value)
@@ -108,8 +108,7 @@ static void print_signed(struct out *o, int value)
     print_dec(o, (unsigned)value);
 }
 
-
-int myprintf(const char * volatile format, ...)
+int myprintf(const char* format, ...)
 {
     struct out o = { 0 };
     va_list ap;
@@ -133,6 +132,9 @@ int myprintf(const char * volatile format, ...)
             case 'd':
                 print_signed(&o, va_arg(ap, int));
                 break;
+            case 'u':
+                print_dec(&o, va_arg(ap, unsigned));
+                break;            
             case 'o':
                 print_oct(&o, va_arg(ap, unsigned));
                 break;

@@ -45,13 +45,15 @@
            name = "Anonymous";
    
        myprintf("Hello, %s!\n", name);
-       myprintf("dec: %d %d %d %d %d\n", 42, 0,    10, -1, INT_MIN);
+       myprintf("signed dec: %d %d %d %d\n", 42, 0, 10, -1);
+       myprintf("INT_MIN: %d\n", INT_MIN);
+       myprintf("unsigned dec: %u %u\n", 42, 10);
        myprintf("hex: %x %x\n", 42, 16);
        myprintf("oct: %o %o\n", 42, 8);
        myprintf("char: %c\n", 42);
        myprintf("percent: %%\n");
        myprintf("invalid format: %z\n");
-       myprintf("dangling percent: %\n");
+       myprintf("dangling percent: %");
    
        return 0;
    }
@@ -83,19 +85,22 @@
    
            switch (*format++) {
                case 'd':
-                   count += print_signed(va_arg(ap,    int));
+                   count += print_signed(va_arg(ap, int));
+                   break;
+               case 'u':
+                   count += print_unsigned(va_arg(ap, unsigned), 10);
                    break;
                case 'o':
-                   count += print_unsigned(va_arg(ap,    unsigned), 8);
+                   count += print_unsigned(va_arg(ap, unsigned), 8);
                    break;
                case 'x':
-                   count += print_unsigned(va_arg(ap,    unsigned), 16);
+                   count += print_unsigned(va_arg(ap, unsigned), 16);
                    break;
                case 'c':
-                   count += print_char(va_arg(ap,    int));
+                   count += print_char(va_arg(ap, int));
                    break;
                case 's':
-                   count += print_string(va_arg(ap,    const char *));
+                   count += print_string(va_arg(ap, const char *));
                    break;
                case '%':
                    count += print_char('%');
@@ -112,7 +117,7 @@
    ```
 1. Перед функцией `myprintf()` вставляем функции печати.
    Ключевое слово `static` скрывает их в текущем модуле.
-   Функция `print_unsigned()` выполняется рекурсивно, за счёт чего печатает цифры числа в прямом порядке, не смотря на то, что вычисляются они в обратном.
+   Функция `print_unsigned()` выполняется рекурсивно, за счёт чего печатает цифры числа в прямом порядке, несмотря на то, что вычисляются они в обратном.
    ```c
    static int print_char(int c)
    {
@@ -151,27 +156,27 @@
    }
    ```
 
-# Шаг 3
+## Шаг 3
 
 1. Добавляем буфер.
    Заголовок `<stdio.h>` больше не нужен, вместо него используем **errno.h**, **setjmp.h**, **stddef.h** и **unistd.h**:
    ```c
    #include "myprintf.h"
-   #include <errno.h>
-   #include <setjmp.h>
    #include <stdarg.h>
    #include <stddef.h>
    #include <unistd.h>
+   #include <setjmp.h>
+   #include <errno.h>
    ```
    Для начала создаём структуру для хранения переменных печати.
    Поле `env` хранит точку возврата для `longjmp()`, которым мы выйдем из функции при ошибке записи:
    ```c
    #define BUFFER_SIZE 4096
    struct out {
-       int count;
-       size_t len;
-       jmp_buf env;
        char buffer[BUFFER_SIZE];
+       size_t len;
+       int count;
+       jmp_buf env;
    };
    ```
 1. «Сброс» буфера (печать всего, что готово к печати).
@@ -225,6 +230,9 @@
            switch (*format++) {
                case 'd':
                    print_signed(&o, va_arg(ap, int));
+                   break;
+               case 'u':
+                   print_dec(&o, va_arg(ap, unsigned));
                    break;
                case 'o':
                    print_oct(&o, va_arg(ap, unsigned));
@@ -340,7 +348,7 @@
    }
    ```
 
-# Сборка под Windows
+## Сборка под Windows
 
 Код шага 3 рассчитан на POSIX.
 Под WSL, Cygwin, MSYS2 и MinGW-w64 он собирается без изменений.
